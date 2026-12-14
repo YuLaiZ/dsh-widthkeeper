@@ -6,9 +6,12 @@
  *
  * 宽度轴 `--dsh-chat-content-width` 由会话主体元素自己声明（ui-conversation 的 `.body`，
  * 即带 `[data-conversation-content]` 的那个元素），所以从 `:root`/`body` 设值无效。
- * 本插件改用更高优先级的样式表规则覆盖（0-2-1 > 0-1-0），不需要 `!important`。
- * 值取 `min(<px>, 100%)`：该变量被正文列、输入卡片、用户气泡、
- * ≥4 列表格破列多处消费，各自解析自己的 100%，超大值只会退化成「铺满」而不会撑破任何一处。
+ * 本插件改用更高优先级的样式表规则覆盖（0-3-1 > 0-1-0），不需要 `!important`。
+ * 值写纯像素，并同时写 0.3.0-rc.1 新增的 `--dsh-chat-content-width-resolved`
+ * （syntax `'<length>'`、inherits false，宿主由它推导末侧让位变量）：带 `100%` 的
+ * `min(<px>, 100%)` 在 0.3.0-rc.1 会因 IACVT 整体回退 0px；0.2.x 消费该变量的规则
+ * 都有 `max-width` 或外层 `min(..., 100%)` / `max(0px, ...)` 兜底，纯像素同样安全，
+ * 超大值只会退化成「铺满」而不会撑破任何一处。
  *
  * 规则只在固定模式存在；自动模式移除规则，恢复 Harness 默认宽度与内置拖拽手柄。
  * 固定模式下隐藏手柄，因为它们写的行内 `--dsh-chat-user-width` 已被覆盖，拖了没有反应。
@@ -17,10 +20,12 @@
  * 宿主只在有会话且有输入时投影 `conversation.composer.dock`，把 <style> 放进去会让
  * 「无会话」「dock 被宿主卸载」时固定宽度一起失效。dock 组件只负责可见控件。
  *
- * 插件只服务主会话：右侧栏嵌入式子会话（ui-subagent 的 sidebar chat，带
- * `[data-sidebar-chat]` 包装）使用宿主自己的响应式宽度轴 `min(calc(100% - 32px), 920px)`
- * 和更窄的 composer 边距，也不渲染原生手柄。固定规则、自动读数与 dock 都排除这类会话，
- * 避免固定值吃掉侧栏边距，也避免把主会话的手动偏好误报成嵌入式会话的来源。
+ * 插件只服务主会话：嵌入式子会话（ui-subagent 侧栏聊天的 `[data-sidebar-chat]`
+ * 包装，0.3.0-rc.1 起通用变体标记为 `[data-conversation-variant="embedded"]`，
+ * 含 Forge ReviewChat）使用宿主自己的响应式宽度轴 `min(calc(100% - 32px), 880px)`
+ * （0.2.x 为 920px）和更窄的 composer 边距，也不渲染原生手柄。固定规则、自动读数
+ * 与 dock 都排除这类会话，避免固定值吃掉嵌入式边距，也避免把主会话的手动偏好
+ * 误报成嵌入式会话的来源。
  *
  * 0.2.0 的四项能力（全部在本 factory 内实现，不拆文件）：
  * - 值按钮可点击展开内联编辑层，输入精确宽度（clamp 后取整、不吸附步进）；
@@ -47,12 +52,16 @@ window.__ModuleLoader__.load({
      * 宿主的 Tooltip：桌面版 Electron 里原生 `title` 不弹提示（2026-11-02 实测，
      * 无障碍树里 AXHelp 有值但界面不显示），所以提示只用宿主自己的 Tooltip，
      * 不再设置原生 `title`。primitives 是 ui-conversation 的依赖，正常随宿主加载；
+     * 0.3.0-rc.1 从 `/client` 子路径导出组件，0.2.x 从包根导出，按序尝试，
      * 宿主异常缺这个包时不显示提示，但控件本身仍可用。
      */
     let HostTooltip = null
-    try {
-      HostTooltip = require('@deepseek-ai/dsh-client-ui-primitives').Tooltip ?? null
-    } catch { /* 宿主未提供 primitives：不显示悬浮提示，控件仍可用 */ }
+    for (const spec of ['@deepseek-ai/dsh-client-ui-primitives/client', '@deepseek-ai/dsh-client-ui-primitives']) {
+      try {
+        HostTooltip = require(spec).Tooltip ?? null
+        if (HostTooltip !== null) break
+      } catch { /* 宿主未提供该入口时尝试回退；均不可用时不显示悬浮提示，控件仍可用 */ }
+    }
 
     /** 本插件占用的语言命名空间。 */
     const NS = 'dsh-widthkeeper'
@@ -60,9 +69,27 @@ window.__ModuleLoader__.load({
     const DOCK_ID = 'dsh-widthkeeper'
     /** 槽位：输入框卡片下方的环境条目。 */
     const DOCK_SLOT = 'conversation.composer.dock'
-    const DOCK_WAITING_CSS = '[data-composer-dock]:not([data-sidebar-chat] *):has('
-      + '> [data-slot="' + DOCK_SLOT + '"] > [data-widthkeeper-waiting]){visibility:hidden}'
-    /** 槽位：设置页分区（宿主插件页 order 为 15，本分区排在其后）。 */
+    /**
+     * 宿主钩子：嵌入式子会话的两种标记，任一命中都按嵌入式处理：
+     * `[data-sidebar-chat]` 是 ui-subagent 侧栏聊天（0.2.x）的包装元素；
+     * `[data-conversation-variant="embedded"]` 是 0.3.0-rc.1 起会话主体的通用
+     * 嵌入式变体标记（侧栏聊天与 Forge ReviewChat 都带）。这类会话的宽度由
+     * 面板宽度决定，和主会话的固定/拖拽偏好无关；插件只管主会话。
+     */
+    const EMBEDDED_SELECTOR = '[data-sidebar-chat]'
+    const EMBEDDED_VARIANT_SELECTOR = '[data-conversation-variant="embedded"]'
+    const EMBEDDED_MATCH_SELECTOR = EMBEDDED_SELECTOR + ', ' + EMBEDDED_VARIANT_SELECTOR
+    /**
+     * 等待宿主统计进入 dock 槽位时隐藏整条 dock：0.2.x 的槽位条目直接是
+     * `[data-slot]` 的子元素，0.3.0-rc.1 外面多包一层 `[data-slot-item]`，
+     * 两种层级都要匹配。嵌入式会话没有插件等待占位，一并排除。
+     */
+    const DOCK_WAITING_CSS = '[data-composer-dock]:not(' + EMBEDDED_SELECTOR + ' *)'
+      + ':not(' + EMBEDDED_VARIANT_SELECTOR + ' *):has('
+      + '> [data-slot="' + DOCK_SLOT + '"] > [data-widthkeeper-waiting],'
+      + '> [data-slot="' + DOCK_SLOT + '"] > [data-slot-item] > [data-widthkeeper-waiting]'
+      + '){visibility:hidden}'
+    /** 槽位：设置页分区（排在模型分区之后，兼容 0.2.x 曾有的 order 15 插件页）。 */
     const SECTION_SLOT = 'settings.section'
     const SECTION_ID = 'widthkeeper'
     const SECTION_ORDER = 16
@@ -97,8 +124,8 @@ window.__ModuleLoader__.load({
     const FALLBACK_MAX = 2000
     const STEP = 10
     /**
-     * 默认的固定宽度：略宽于 Harness 内置上限（920px），首次启用能看出变化，
-     * 又不会在常见窗口宽度下退化成 min(<px>, 100%) 的铺满。
+     * 默认的固定宽度：略宽于 Harness 内置上限（0.3.0-rc.1 为 880px，0.2.x 为
+     * 920px），首次启用能看出变化，又不会在常见窗口宽度下退化成铺满。
      */
     const DEFAULT_VALUE = 1000
     /** 宿主钩子：会话主体元素与其上声明的宽度轴（改名即静默失效，靠自动读数的告警自检）。 */
@@ -114,14 +141,16 @@ window.__ModuleLoader__.load({
      */
     const COMPOSER_SELECTOR = '[data-composer-seat]'
     /**
-     * 宿主钩子：右侧栏嵌入式子会话（ui-subagent 的 sidebar chat）的包装元素。
-     * 这类会话的宽度由面板宽度决定，和主会话的固定/拖拽偏好无关；插件只管主会话。
+     * 主会话宽度轴。0.2.x 由会话主体直接声明；0.3.0-rc.1 改由纯 <length> 的
+     * `--dsh-chat-content-width-resolved` 承载、再赋给本变量（见 axisCss）。
+     * 自动读数读本变量的 computed 值，两代宿主都是解析后的像素。
      */
-    const EMBEDDED_SELECTOR = '[data-sidebar-chat]'
     const AXIS_VAR = '--dsh-chat-content-width'
     /**
      * 宿主发布的主会话列宽（主区宽度）。宿主用它算正文列拖拽域，
      * 插件读同一个变量来复算上限，保证与自动模式的手柄完全一致。
+     * 0.3.0-rc.1 注册为 inherits:false、只写在会话主体自身；0.2.x 写在父元素上
+     * 并继承到主体，读主体即可覆盖两代（读不到再回退父元素）。
      */
     const COLUMN_VAR = '--dsh-conversation-column-width'
 
@@ -356,7 +385,7 @@ window.__ModuleLoader__.load({
      * var() 替换、不求值函数），有偏好时是纯 `836px`；这里用一个只支持
      * `+ - * /`、括号与 `calc/min/max/clamp` 的小型求值器统一处理两种形态。
      * 主会话的轴不会出现依赖消费上下文的单位；出现 `%` 等无法换算的单位时返回 NaN
-     * （侧栏嵌入式会话的 `min(calc(100% - 32px), 920px)` 属于另一种布局，已单独排除）。
+     * （嵌入式会话的轴带 `100%` 属于另一种布局，已单独排除）。
      */
     function evalWidthExpr(source) {
       let pos = 0
@@ -456,10 +485,10 @@ window.__ModuleLoader__.load({
       return rect.width > 0 && rect.height > 0
     }
 
-    /** 是否是宿主侧栏里的嵌入式子会话：它有自己的宽度轴，插件不参与。 */
+    /** 是否是宿主嵌入式子会话（侧栏聊天 / Forge ReviewChat）：有自己的宽度轴，插件不参与。 */
     function isEmbeddedContent(element) {
       return element != null && typeof element.closest === 'function'
-        && element.closest(EMBEDDED_SELECTOR) !== null
+        && element.closest(EMBEDDED_MATCH_SELECTOR) !== null
     }
 
     /** 可见面积：设置页没有锚点也没有焦点时，用它挑最大的主会话。 */
@@ -502,10 +531,9 @@ window.__ModuleLoader__.load({
      *
      * 不依赖宿主的散列 class。正文列的 `max-width` 始终引用宽度轴，但计算后的
      * 形态随模式变化：
-     * - 插件固定模式：`min(<px>, 100%)`；
-     * - 宿主自动模式或拖拽偏好：宿主把轴解析成纯像素（如 `680px` / `836px`）；
+     * - 插件固定模式 / 宿主自动模式或拖拽偏好：宿主把轴解析成纯像素（如 `680px` / `1000px`）；
      * - 轴还没落定时：`clamp(...)`。
-     * 三种形态都收作候选，然后排除 composer 区域（输入卡片比正文列宽 32px），
+     * 上述形态（及兼容旧版的 `min(...)`）都收作候选，然后排除 composer 区域（输入卡片比正文列宽 32px），
      * 只保留「不被其它候选包含」的最外层候选，再取宽度最大的那个——正文列是
      * 所有消息内容的祖先。找不到时返回 null，由调用方回退 FALLBACK_MAX。
      */
@@ -536,17 +564,46 @@ window.__ModuleLoader__.load({
     }
 
     /**
+     * 解析计算样式里的像素数值；非法或缺失时按 0。
+     */
+    function parsePx(raw) {
+      const value = Number.parseFloat(raw)
+      return Number.isFinite(value) ? value : 0
+    }
+
+    /**
+     * 滚动区末侧实际多出的让位宽度：0.3.0-rc.1 停靠会话面板时，宿主在滚动区上以
+     * `padding-inline-end`（含 160ms 进退场过渡）为面板让位，起始侧不受影响。
+     * 直接取「末侧 padding − 起始侧 padding」而非瞬态 CSS 变量 `--dsh-chat-end-inset`：
+     * 收起面板时变量在 t=0 归零而 padding 缓动 160ms，读实际 padding 才能在静止、
+     * 入场与退场动画三态下保持一致。0.2.x 或未让位时恒为 0。
+     */
+    function scrollEndReserve(scroll) {
+      if (scroll === null) return 0
+      const style = window.getComputedStyle(scroll)
+      const left = parsePx(style.paddingLeft)
+      const right = parsePx(style.paddingRight)
+      const rtl = style.direction === 'rtl'
+      const start = rtl ? right : left
+      const end = rtl ? left : right
+      return Math.max(0, end - start)
+    }
+
+    /**
      * 正文列父元素的内容盒宽度：正文列是 `width: 100%`，它的 100% 就是这个值。
      * 父元素可能带左右 padding（实测聊天滚动区 32px），必须扣掉。
+     * ignoreEndInset 为 true 时（用于测量宿主滚动区）：按起始侧对称扣除 `2 * startPad`，
+     * 忽略末侧单边增加的会话面板让位（含 160ms 过渡中的实际 padding），避免收起面板
+     * 动画期内上限骤跌；extra 用于慢路径补回祖先滚动区实际被末侧让位挤占的宽度。
      */
-    function parentContentWidth(parent) {
+    function parentContentWidth(parent, ignoreEndInset = false, extra = 0) {
       if (parent === null) return null
       const style = window.getComputedStyle(parent)
-      const left = Number.parseFloat(style.paddingLeft)
-      const right = Number.parseFloat(style.paddingRight)
-      const available = parent.clientWidth
-        - (Number.isFinite(left) ? left : 0)
-        - (Number.isFinite(right) ? right : 0)
+      const left = parsePx(style.paddingLeft)
+      const right = parsePx(style.paddingRight)
+      const rtl = style.direction === 'rtl'
+      const horizontalPadding = ignoreEndInset ? 2 * (rtl ? right : left) : left + right
+      const available = parent.clientWidth - horizontalPadding + extra
       return Number.isFinite(available) && available > 0 ? Math.round(available) : null
     }
 
@@ -561,12 +618,16 @@ window.__ModuleLoader__.load({
       return Number.isFinite(width) && width > 0 ? width : null
     }
 
-    /** 即使聊天视图还在回放历史，宿主滚动区也已经为正文保留了宽度。 */
-    function transcriptSpace(content, scroll) {
+    /**
+     * 即使聊天视图还在回放历史，宿主滚动区也已经为正文保留了宽度。
+     * ignoreEndInset 透传给 parentContentWidth：滑杆上限不把停靠会话面板的
+     * 临时让位算进去，自动读数（默认 false）仍按让位后的实际可用宽度算。
+     */
+    function transcriptSpace(content, scroll, ignoreEndInset = false) {
       const clearance = window.getComputedStyle(content)
         .getPropertyValue('--dsh-composer-side-clearance').trim()
       if (!/^\d+(?:\.\d+)?px$/.test(clearance)) return null
-      const width = parentContentWidth(scroll)
+      const width = parentContentWidth(scroll, ignoreEndInset)
       // 宿主正文的两侧各比输入卡片多留 16px。
       return width === null ? null : Math.max(1, width - 2 * (Number.parseFloat(clearance) + 16))
     }
@@ -784,14 +845,23 @@ window.__ModuleLoader__.load({
     /**
      * 生成主会话的宽度轴规则；自动模式返回空串。
      *
-     * `:not([data-sidebar-chat] *)` 把侧栏嵌入式子会话排除在外：它有宿主自己的
-     * `min(calc(100% - 32px), 920px)` 轴与更窄的 composer 边距，固定值会吃掉侧栏的
-     * 16px 留白；嵌入式会话也不渲染原生手柄，不需要隐藏。
+     * `:not([data-sidebar-chat] *)` 与 `:not([data-conversation-variant="embedded"])`
+     * 把嵌入式子会话排除在外：它有宿主自己的 `min(calc(100% - 32px), 880px)`
+     * （0.2.x 为 920px）轴与更窄的 composer 边距，固定值会吃掉嵌入式留白；
+     * 嵌入式会话也不渲染原生手柄，不需要隐藏。
+     *
+     * 值写纯像素并同时写两个变量：0.3.0-rc.1 的 `.body` 用纯 <length> 的
+     * `--dsh-chat-content-width-resolved` 承载宽度轴、由它推导末侧让位变量，
+     * 带 `100%` 的值会因 IACVT 回退 0px；0.2.x 只消费 `--dsh-chat-content-width`，
+     * 消费处都有 max-width 或外层 min(..., 100%) 兜底，纯像素同样安全。
      */
     function axisCss(state) {
       if (!state.enabled) return ''
-      return 'html [data-conversation-content]:not(' + EMBEDDED_SELECTOR + ' *)'
-        + '{--dsh-chat-content-width:min(' + state.value + 'px,100%)}'
+      const width = state.value + 'px'
+      return 'html ' + CONTENT_SELECTOR
+        + ':not(' + EMBEDDED_SELECTOR + ' *)'
+        + ':not(' + EMBEDDED_VARIANT_SELECTOR + ')'
+        + '{--dsh-chat-content-width-resolved:' + width + ';--dsh-chat-content-width:' + width + '}'
         + 'html [data-width-handle]{display:none}'
     }
 
@@ -945,17 +1015,23 @@ window.__ModuleLoader__.load({
         )
 
         /**
-         * 手柄拖拽实时同步：宿主把 --dsh-chat-user-width 写在正文列的父元素行内 style 上，
-         * 正文列自身尺寸不变，ResizeObserver 收不到；这里盯住父元素的 style 属性。
+         * 手柄拖拽实时同步：宿主把 --dsh-chat-user-width 写进行内 style——0.3.0-rc.1
+         * 写在会话主体自身、0.2.x 写在其父元素，会话主体自身尺寸不变，ResizeObserver
+         * 收不到；这里同时盯住父元素与会话主体自身的 style 属性（不对 style 开 subtree，
+         * 避免拖拽期间全树抖动），并用独立观察器监听会话主体子树的 data-dragging
+         * （同一 MutationObserver 对同一节点重复 observe 会覆盖前一次 options）。
          * 每帧最多读一次（schedule 已用 rAF 合并），拖拽结束由 pointerup 补测。
          */
         const styleObserver = new MutationObserver(schedule)
+        const draggingObserver = new MutationObserver(schedule)
         const observeStyle = () => {
           const parent = target === null ? null : target.parentElement
           styleObserver.disconnect()
+          draggingObserver.disconnect()
           if (parent !== null) styleObserver.observe(parent, { attributes: true, attributeFilter: ['style'] })
           if (target !== null) {
-            styleObserver.observe(target, { subtree: true, attributes: true, attributeFilter: ['data-dragging'] })
+            styleObserver.observe(target, { attributes: true, attributeFilter: ['style'] })
+            draggingObserver.observe(target, { subtree: true, attributes: true, attributeFilter: ['data-dragging'] })
           }
         }
 
@@ -972,6 +1048,7 @@ window.__ModuleLoader__.load({
           disposed = true
           mutations.disconnect()
           styleObserver.disconnect()
+          draggingObserver.disconnect()
           resizeObserver?.disconnect()
           intersectionObserver?.disconnect()
           window.removeEventListener('pointerup', schedule)
@@ -1013,29 +1090,43 @@ window.__ModuleLoader__.load({
             cached = null
             return FALLBACK_MAX
           }
-          const available = transcriptSpace(content, scroll)
+          // 停靠会话面板的临时末侧让位不计入：滑杆上限按无让位口径算
+          const available = transcriptSpace(content, scroll, true)
           if (available !== null) {
             // 宿主在 layout effect 发布变量，首次测量直接用它所读取的主体宽度。
             measuredScroll = scroll
             cached = null
             return toPageLimit(available, content.offsetWidth)
           }
-          // 缓存的正文列仍属于当前滚动区且可见：只读父元素尺寸
+          // 缓存的正文列仍属于当前滚动区且可见：只读父元素尺寸与列宽变量
           if (cached !== null
             && cached.element.isConnected
             && cached.element.parentElement === cached.parent
             && scroll.contains(cached.element)
             && isContentVisible(cached.element)) {
-            return toPageLimit(parentContentWidth(cached.parent), hostColumnWidth(cached.parent))
+            // 慢路径下若正文列父元素在滚动区内部，需补回滚动区末侧实际让位，与快路径同口径
+            const availableWidth = cached.parent === scroll
+              ? parentContentWidth(scroll, true)
+              : parentContentWidth(cached.parent, false, scrollEndReserve(scroll))
+            return toPageLimit(availableWidth,
+              hostColumnWidth(content) ?? hostColumnWidth(cached.parent))
           }
           const found = findWidthColumn(scroll)
           cached = found === null ? null : {
             element: found.element,
             parent: found.element.parentElement,
           }
+          const foundParent = found === null ? null : found.element.parentElement
+          const foundAvailable = foundParent === null
+            ? null
+            : (foundParent === scroll
+              ? parentContentWidth(scroll, true)
+              : parentContentWidth(foundParent, false, scrollEndReserve(scroll)))
           return toPageLimit(
-            found === null ? null : parentContentWidth(found.element.parentElement),
-            found === null ? null : hostColumnWidth(found.element.parentElement),
+            foundAvailable,
+            // 0.3.0-rc.1 的列宽变量 inherits:false 只在会话主体自身；0.2.x 继承到主体
+            found === null ? null
+              : (hostColumnWidth(content) ?? hostColumnWidth(found.element.parentElement)),
           )
         }
 
@@ -1215,8 +1306,9 @@ window.__ModuleLoader__.load({
         modeRef.current?.focus()
       }, [editing])
       /**
-       * dock 也会挂在侧栏嵌入式子会话的 composer 里，但那里的宽度由侧栏面板决定，
-       * 滑杆只会改主会话，显示出来是误导。每次 root 挂载后按宿主包装标记判定；
+       * dock 也会挂在嵌入式子会话（侧栏聊天 / Forge ReviewChat）的 composer 里，
+       * 但那里的宽度由面板决定，滑杆只会改主会话，显示出来是误导。每次 root
+       * 挂载后按宿主标记判定（两种嵌入式标记任一命中即嵌入式）；
        * 判定为嵌入式后 dock 自身不再渲染（root 变 null），所以只在有 root 时更新，
        * 避免「卸载 root → 判回主会话」的循环。
        */
@@ -1225,7 +1317,7 @@ window.__ModuleLoader__.load({
       React.useLayoutEffect(() => {
         const node = rootRef.current
         if (node === null) return
-        const next = node.closest(EMBEDDED_SELECTOR) !== null
+        const next = node.closest(EMBEDDED_MATCH_SELECTOR) !== null
         if (next === embeddedRef.current) return
         embeddedRef.current = next
         setEmbedded(next)

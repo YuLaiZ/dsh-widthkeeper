@@ -1,6 +1,6 @@
 {
   "name": "@yulaiz/dsh-widthkeeper",
-  "version": "0.2.4",
+  "version": "0.2.5",
   "description": "DeepSeek Harness 的会话宽度插件，支持 Web 版和桌面版。拖动滑杆或输入像素值即可固定主会话的正文宽度，隐藏控件后仍会保留宽度设置。",
   "keywords": [
     "deepseek-harness",
@@ -58,14 +58,6 @@
   "scripts": {
     "check": "node --check src/index.js && node --check src/client.js",
     "prepack": "npm run check"
-  },
-  "peerDependencies": {
-    "react": "^18.3.1"
-  },
-  "peerDependenciesMeta": {
-    "react": {
-      "optional": true
-    }
   },
   "dsh": {
     "bundle": {
