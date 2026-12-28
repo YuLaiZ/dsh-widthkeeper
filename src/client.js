@@ -30,7 +30,7 @@
  * 0.2.0 的四项能力（全部在本 factory 内实现，不拆文件）：
  * - 值按钮可点击展开内联编辑层，输入精确宽度（clamp 后取整、不吸附步进）；
  * - 自动模式不注入规则，直接读宿主算出的实际宽度与来源（已手动调整 / 默认公式）；
- * - 设置页新增「内容宽度」分区（settings.section 槽位）：控件显隐、精确宽度、
+ * - 插件详情页「设置」提供配置区（plugins.bundle.config 槽位）：控件显隐、精确宽度、
  *   自动读数与恢复默认；
  * - 收起输入框下方的控件时，宽度规则继续生效，固定宽度不受影响。
  *
@@ -89,10 +89,10 @@ window.__ModuleLoader__.load({
       + '> [data-slot="' + DOCK_SLOT + '"] > [data-widthkeeper-waiting],'
       + '> [data-slot="' + DOCK_SLOT + '"] > [data-slot-item] > [data-widthkeeper-waiting]'
       + '){visibility:hidden}'
-    /** 槽位：设置页分区（排在模型分区之后，兼容 0.2.x 曾有的 order 15 插件页）。 */
-    const SECTION_SLOT = 'settings.section'
-    const SECTION_ID = 'widthkeeper'
-    const SECTION_ORDER = 16
+    /** 插件包名：必须与 load({ id }) 及 package.json 的 name 严格一致。 */
+    const PACKAGE_NAME = '@yulaiz/dsh-widthkeeper'
+    /** 槽位：插件详情页「设置」Tab 顶部的配置区。 */
+    const CONFIG_SLOT = 'plugins.bundle.config'
     /** 持久化偏好（按浏览器 profile，与 Harness 自己的宽度键同级）。 */
     const ENABLED_KEY = 'dsh.widthkeeper.enabled'
     const VALUE_KEY = 'dsh.widthkeeper.value'
@@ -300,8 +300,15 @@ window.__ModuleLoader__.load({
      * ui-primitives Checkbox）——settings-card 卡片、border-l2 分隔、40px 行、
      * 原生 checkbox 配 brand accent。同样只引用主题 token。
      */
+    const NARROW_SECTION_CSS = [
+      '.wk-row:has(.wk-field),.wk-row:has(.wk-readonly){flex-wrap:wrap;gap:8px 16px}',
+      '.wk-row>span:first-child{flex:0 1 auto;min-width:0;white-space:normal}',
+      '.wk-field{flex:0 1 auto;min-width:0;max-width:100%;flex-wrap:wrap}',
+      '.wk-readonly{flex-basis:100%;text-align:start}',
+    ].join('')
     const SECTION_CSS = [
-      '.wk-settings{display:flex;flex-direction:column;gap:16px;padding:8px 0;',
+      '.wk-settings{display:flex;flex-direction:column;gap:16px;padding:0;',
+      'container:wk-settings / inline-size;',
       'font-size:13px;line-height:22px;color:var(--dsw-alias-label-primary)}',
       '.wk-card{display:flex;flex-direction:column;padding:12px 16px;',
       'border:0.5px solid var(--dsw-alias-settings-card-stroke);border-radius:var(--dsw-radius-xl);',
@@ -338,6 +345,8 @@ window.__ModuleLoader__.load({
       '.wk-row input:focus-visible,.wk-num:focus-visible,.wk-ghost:focus-visible,.wk-btn:focus-visible{',
       'outline:var(--dsw-focus-ring-width) solid var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary));',
       'outline-offset:2px}',
+      '@media (max-width: 767px){' + NARROW_SECTION_CSS + '}',
+      '@container wk-settings (max-width: 640px){' + NARROW_SECTION_CSS + '}',
     ].join('')
 
     /**
@@ -1472,14 +1481,18 @@ window.__ModuleLoader__.load({
     }
 
     /**
-     * 设置页「内容宽度」分区：控件显隐、精确宽度、当前自动读数与恢复默认。
-     * 与 dock 共享同一 store，任何一侧改动两边实时同步；设置页不依赖 dock 存在，
+     * 插件详情页「设置」配置区：控件显隐、精确宽度、当前自动读数与恢复默认。
+     * 与 dock 共享同一 store，任何一侧改动两边实时同步；不依赖 dock 存在，
      * 是收起控件后唯一的恢复入口。
      */
     function WidthSettingsSection(props) {
-      const { store, t } = props
+      const { store, t, subscribeLocale } = props
       const state = useStoreState(store)
+      const [, setLocaleTick] = React.useState(0)
       const [draft, setDraft] = React.useState(String(state.value))
+      React.useEffect(() => (
+        subscribeLocale ? subscribeLocale(() => { setLocaleTick((n) => n + 1) }) : undefined
+      ), [subscribeLocale])
       /** 最近一次提交（或外部同步）到 store 的值；值没有实际变化时不改模式。 */
       const committedRef = React.useRef(String(state.value))
       const autoInfo = useAutoWidth(!state.enabled)
@@ -1698,8 +1711,18 @@ window.__ModuleLoader__.load({
           return h(SessionDock, { key: sessionId, sessionId, useSession, useChat })
         }
 
-        function Section() {
-          return h(WidthSettingsSection, { store, t })
+        const subscribeLocale = (listener) => {
+          const off = typeof ctx.locale?.subscribe === 'function'
+            ? ctx.locale.subscribe(listener)
+            : typeof ctx.on === 'function'
+              ? ctx.on('locale/change', listener)
+              : null
+          return typeof off === 'function' ? off : () => {}
+        }
+
+        function Config(ownerProps = {}) {
+          if (ownerProps?.view === 'summary') return null
+          return h(WidthSettingsSection, { store, t, subscribeLocale })
         }
 
         ctx.slots.inject(DOCK_SLOT, () => ctx.slots.register({
@@ -1708,13 +1731,10 @@ window.__ModuleLoader__.load({
           order: 10,
         }, Dock))
 
-        // label 用 thunk：每次投影重读，跟随语言切换（不依赖 register 的 locale 选项）
-        ctx.slots.inject(SECTION_SLOT, () => ctx.slots.register({
-          name: SECTION_SLOT,
-          id: SECTION_ID,
-          order: SECTION_ORDER,
-          label: () => t('settingsNav'),
-        }, Section))
+        ctx.slots.inject(CONFIG_SLOT, () => ctx.slots.register({
+          name: CONFIG_SLOT,
+          key: PACKAGE_NAME,
+        }, Config))
       },
     }
   },
