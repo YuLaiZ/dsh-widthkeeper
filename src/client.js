@@ -858,10 +858,14 @@ window.__ModuleLoader__.load({
     function axisCss(state) {
       if (!state.enabled) return ''
       const width = state.value + 'px'
+      // 0.4 用此下限推导气泡上限。固定模式沿用原生手动调宽的 640px 下限，
+      // 不受宿主拖拽历史影响；旧版保存的更小宽度以实际设定值为限。
+      const minWidth = Math.min(HOST_MIN, state.value) + 'px'
       return 'html ' + CONTENT_SELECTOR
         + ':not(' + EMBEDDED_SELECTOR + ' *)'
         + ':not(' + EMBEDDED_VARIANT_SELECTOR + ')'
-        + '{--dsh-chat-content-width-resolved:' + width + ';--dsh-chat-content-width:' + width + '}'
+        + '{--dsh-chat-content-width-resolved:' + width + ';--dsh-chat-content-width:' + width
+        + ';--dsh-chat-content-width-min:' + minWidth + '}'
         + 'html [data-width-handle]{display:none}'
     }
 
@@ -1596,6 +1600,18 @@ window.__ModuleLoader__.load({
       )
     }
 
+    // 首轮尚未开始或进行中时等统计。0.2 / 0.3 的 turnEnds 与 0.4 的
+    // TurnLocation.end 都来自 turn/end，完成、中止或失败均可放行。
+    function needsFirstTurnStats(chat) {
+      const order = chat.timeline?.turnOrder
+      if (order?.length > 1) return false
+      const ended = chat.legacy?.turnEnds?.size
+      if (ended !== undefined) return ended === 0
+      const turns = chat.timeline?.turns
+      if (!order || !turns) return false
+      return order.length === 0 || !turns.get(order[0])?.end
+    }
+
     return {
       inject: ['slots', 'locale'],
       apply(ctx) {
@@ -1631,9 +1647,7 @@ window.__ModuleLoader__.load({
             && (session.promptAttempted === true || session.awaitingFirstTurn === true)
             && session.promptError == null && session.lastAgentError == null
             && session.openState !== 'error' && !session.removed)
-          // turnEnds 来自持久化的 turn/end，涵盖完成、中止和失败。已有历史也可以直接显示。
-          const needsFirstTurn = useChat(chat => chat.legacy?.turnEnds?.size === 0
-            && (chat.timeline?.turnOrder?.length ?? 0) <= 1)
+          const needsFirstTurn = useChat(needsFirstTurnStats)
           const [released, setReleased] = React.useState(() => releasedSessions.has(sessionId))
           const waitingForStats = dockVisible && awaitingStats && needsFirstTurn && !released
           const anchorRef = React.useRef(null)
