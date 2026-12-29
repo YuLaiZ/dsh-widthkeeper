@@ -4,6 +4,8 @@
 
 GitHub：<https://github.com/YuLaiZ/dsh-widthkeeper>
 
+![dsh-widthkeeper（守宽人）横幅：滑杆与像素值精确固定会话正文宽度](docs/images/widthkeeper-banner.webp)
+
 **守宽人**是 DeepSeek Harness 的会话宽度插件，支持 Web 版和桌面版。用滑杆或像素值设置主会话的正文宽度，设好后可以隐藏控件。
 
 ## 解决的问题
