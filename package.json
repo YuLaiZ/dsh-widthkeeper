@@ -53,7 +53,7 @@
   ],
   "engines": {
     "node": ">=22",
-    "dsh": ">=0.2.0-rc.1"
+    "dsh": ">=0.2.0-rc.1 <0.5.0-0"
   },
   "scripts": {
     "check": "node --check src/index.js && node --check src/client.js",
