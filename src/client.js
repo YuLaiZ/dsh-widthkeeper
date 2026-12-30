@@ -265,14 +265,17 @@ window.__ModuleLoader__.load({
       // 自绘轨道与滑块：原生 accent-color 用的是品牌色，而品牌色在本设计系统里
       // 是黑白对比色（浅色主题近黑、深色主题近白），方块对撞过于生硬。这里改用
       // 中性灰调，滑杆是辅助控件，不需要抢过正文和数值的注意力。
+      // 宿主 ui-theme 在 @supports (corner-shape: superellipse(1.5)) 内用通配选择器给元素及
+      // ::before/::after 设超椭圆；该属性不继承，规则也不触达 ::-webkit-slider-* 伪元素。
+      // 这里按宿主规范为胶囊与正圆显式配对 corner-shape: round，属防御性声明。
       '.wk-range[disabled]{cursor:default;opacity:.55}',
       '.wk-range[disabled]::-webkit-slider-thumb{cursor:default}',
       '.wk-range{flex:0 1 auto;width:112px;min-width:56px;height:16px;margin:0;',
       'background:transparent;cursor:pointer;-webkit-appearance:none;appearance:none}',
       '.wk-range::-webkit-slider-runnable-track{height:4px;border-radius:999px;',
-      'background:var(--dsw-alias-border-l3)}',
+      'corner-shape:round;background:var(--dsw-alias-border-l3)}',
       '.wk-range::-webkit-slider-thumb{-webkit-appearance:none;appearance:none;',
-      'width:12px;height:12px;margin-top:-4px;border-radius:50%;',
+      'width:12px;height:12px;margin-top:-4px;border-radius:50%;corner-shape:round;',
       'background:var(--dsw-alias-label-secondary);transition:background .15s}',
       '@media (hover: hover){.wk-range:hover::-webkit-slider-thumb{background:var(--dsw-alias-label-primary)}}',
       '.wk-range:focus-visible{outline:2px solid var(--dsw-alias-brand-primary);outline-offset:2px}',
